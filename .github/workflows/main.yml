@@ -31,7 +31,7 @@ jobs:
       - name: Configure and Build with Meson
         shell: cmd
         run: |
-          meson setup build --buildtype=release -Dgtest=false -Dcuda=true -Dcudnn=false -Ddx=false -Dopencl=false -Donnx=false -Dblas=false
+          meson setup build --buildtype=release -Dgtest=false -Dcudnn=false -Ddx=false -Dopencl=false -Dblas=false
           ninja -C build lc0.exe
 
       - name: Copy CUDA DLLs to build folder
