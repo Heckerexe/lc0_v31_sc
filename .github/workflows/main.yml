@@ -1,0 +1,47 @@
+name: Build Lc0 Windows CUDA 12.8
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Python and Meson
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install meson ninja
+
+      - name: Install CUDA 12.8
+        uses: Jimver/cuda-toolkit@v0.2.21
+        with:
+          cuda: '12.8.0'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "curand", "curand_dev", "nvrtc", "nvrtc_dev"]'
+
+      - name: Setup MSVC Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure and Build with Meson
+        run: |
+          meson setup build --buildtype=release -Dgtest=false -Dcuda=true -Dcudnn=false -Ddx=false -Dopencl=false -Donnx=false -Dblas=false
+          ninja -C build lc0.exe
+
+      - name: Copy CUDA DLLs to build folder
+        run: |
+          copy "$env:CUDA_PATH\bin\cudart64_12.dll" build\
+          copy "$env:CUDA_PATH\bin\cublas64_12.dll" build\
+          copy "$env:CUDA_PATH\bin\cublasLt64_12.dll" build\
+
+      - name: Upload Windows CUDA 12.8 Build
+        uses: actions/upload-artifact@v4
+        with:
+          name: lc0-windows-cuda12
+          path: |
+            build/lc0.exe
+            build/*.dll
