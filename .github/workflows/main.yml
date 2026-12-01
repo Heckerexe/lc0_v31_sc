@@ -1,102 +1,197 @@
-
-name: Build Lc0 Windows CUDA 12.8
-
+name: Build Lc0 (Windows x64, CUDA 12.8)
+ 
 on:
+  push:
+    branches: [master]
+    tags: ['v*']
+    paths-ignore:
+      - '**.md'
+      - 'selfplay_experiments/**'
+  pull_request:
+    branches: [master]
   workflow_dispatch:
-
+ 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+ 
+permissions:
+  contents: read
+ 
+env:
+  CUDA_VERSION: '12.8.0'
+  MESON_SPEC: 'meson>=1.4,<2'
+  ARTIFACT_NAME: lc0-windows-x64-cuda12.8
+ 
+defaults:
+  run:
+    shell: pwsh
+ 
 jobs:
   build:
-    runs-on: windows-latest
-
+    name: Windows x64 / CUDA 12.8
+    # Pinned on purpose: windows-latest and windows-2025 now carry Visual Studio 2026,
+    # which CUDA 12.8 does not support as a host compiler. windows-2022 has VS 2022.
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      # Hedge against nvcc's host-compiler version check rejecting a newer VS 2022 update.
+      NVCC_APPEND_FLAGS: '-allow-unsupported-compiler'
+      # Make meson use MSVC rather than MinGW/clang that are also on the runner.
+      CC: cl
+      CXX: cl
+      CC_LD: link
+      CXX_LD: link
+ 
     steps:
-      - name: Checkout repository with submodules
-        uses: actions/checkout@v4
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v5
         with:
           submodules: recursive
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+          fetch-depth: 0
+ 
+      - name: Set up Python
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-
-      - name: Install Meson and Ninja
+ 
+      - name: Install meson and ninja
         run: |
-          python -m pip install --upgrade meson ninja
-
-      - name: Install CUDA 12.8
-        uses: Jimver/cuda-toolkit@v0.2.21
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade "$env:MESON_SPEC" ninja
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          meson --version
+          ninja --version
+ 
+      - name: Install CUDA Toolkit ${{ env.CUDA_VERSION }}
+        id: cuda
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
-          cuda: '12.8.0'
+          cuda: ${{ env.CUDA_VERSION }}
+          method: network
+          # Only what the plain CUDA backend needs: compiler, runtime, cuBLAS (+ headers/libs).
           sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
-          use-github-cache: false
-
-      - name: Setup MSVC Developer Environment
+ 
+      - name: Set up MSVC (x64) environment
         uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Check CUDA installation
-        shell: pwsh
-        run: |
-          Write-Host "CUDA PATH: $env:CUDA_PATH"
-          nvcc --version
-          cl
-
-      - name: Configure and Build Lc0
-        shell: pwsh
-        run: |
-          $cudaInclude = Join-Path $env:CUDA_PATH "include"
-          $cudaLib = Join-Path $env:CUDA_PATH "lib\x64"
-
-          meson setup build `
-            --buildtype=release `
-            -Ddefault_library=static `
-            -Dbuild_backends=true `
-            -Dplain_cuda=true `
-            -Dnative_cuda=false `
-            -Dnvcc=true `
-            -Dcudnn=false `
-            -Dgtest=false `
-            -Ddx=false `
-            -Dopencl=false `
-            -Dblas=false `
-            -Donnx=false `
-            "-Dcudnn_include=$cudaInclude" `
-            "-Dcudnn_libdirs=$cudaLib"
-
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-          meson compile -C build
-
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-      - name: Copy CUDA runtime DLLs
-        shell: pwsh
-        run: |
-          $cudaBin = Join-Path $env:CUDA_PATH "bin"
-
-          $dlls = @(
-            "cudart64_12.dll",
-            "cublas64_12.dll",
-            "cublasLt64_12.dll"
-          )
-
-          foreach ($dll in $dlls) {
-            $source = Join-Path $cudaBin $dll
-
-            if (!(Test-Path $source)) {
-              throw "Missing CUDA DLL: $source"
-            }
-
-            Copy-Item $source -Destination build -Force
-          }
-
-      - name: Upload Windows CUDA 12.8 Build
-        uses: actions/upload-artifact@v4
         with:
-          name: lc0-windows-cuda12
-          path: |
-            build/lc0.exe
-            build/*.dll
+          arch: x64
+ 
+      - name: Show toolchain versions
+        run: |
+          Write-Host "CUDA_PATH = $env:CUDA_PATH"
+          nvcc --version
+          cl 2>&1 | Select-Object -First 1
+          where.exe cl
+          where.exe link
+ 
+      - name: Configure (meson)
+        run: |
+          $cuda = $env:CUDA_PATH -replace '\\', '/'
+          $mesonArgs = @(
+            'setup', 'build',
+            '--buildtype', 'release',
+            # Backends: plain CUDA only (no cuDNN, BLAS, OpenCL, DX12, oneDNN)
+            '-Dplain_cuda=true',
+            '-Dcudnn=false',
+            '-Dblas=false',
+            '-Dispc=false',
+            '-Dopencl=false',
+            '-Ddx=false',
+            '-Donednn=false',
+            '-Dgtest=false',
+            # CI runners have no GPU: build for all major architectures instead of -arch=native
+            '-Dnative_cuda=false',
+            # Meson looks for cudart/cublas via the cudnn_* path options, even without cuDNN
+            "-Dcudnn_include=$cuda/include",
+            "-Dcudnn_libdirs=$cuda/lib/x64",
+            '-Dpopcnt=true',
+            '-Df16c=false',
+            '-Ddefault_library=static',
+            '-Db_vscrt=md'
+          )
+          meson @mesonArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ 
+      - name: Build
+        run: |
+          meson compile -C build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ 
+      - name: Inspect binary
+        run: |
+          Get-Item build/lc0.exe | Format-List Name, Length, LastWriteTime
+          dumpbin /dependents build/lc0.exe
+ 
+      - name: Smoke test (--help)
+        # Non-gating: the runner has no NVIDIA driver, so only startup/DLL resolution is checked.
+        continue-on-error: true
+        run: |
+          .\build\lc0.exe --help | Select-Object -First 20
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ 
+      - name: Stage release folder (lc0.exe + CUDA runtime DLLs)
+        run: |
+          $stage = Join-Path $PWD "dist/$env:ARTIFACT_NAME"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+ 
+          Copy-Item build/lc0.exe $stage
+          Copy-Item COPYING $stage
+ 
+          $cudaBin = Join-Path $env:CUDA_PATH 'bin'
+          foreach ($pattern in 'cudart64_*.dll', 'cublas64_*.dll', 'cublasLt64_*.dll') {
+            $found = @(Get-ChildItem -Path $cudaBin -Filter $pattern)
+            if ($found.Count -eq 0) { throw "No file matching $pattern in $cudaBin" }
+            $found | Copy-Item -Destination $stage
+          }
+ 
+          Get-ChildItem $stage | Select-Object Name, @{n='MB'; e={[math]::Round($_.Length / 1MB, 1)}} | Format-Table -AutoSize
+ 
+          "### $env:ARTIFACT_NAME" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          '```' | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          (nvcc --version | Select-Object -Last 2) | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          '```' | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          Get-ChildItem $stage | ForEach-Object { "- ``$($_.Name)`` ($([math]::Round($_.Length / 1MB, 1)) MB)" } |
+            Out-File $env:GITHUB_STEP_SUMMARY -Append
+ 
+      - name: Upload build
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: dist/${{ env.ARTIFACT_NAME }}/
+          if-no-files-found: error
+ 
+      - name: Upload meson log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: meson-logs
+          path: build/meson-logs/
+          if-no-files-found: ignore
+ 
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACT_NAME }}
+ 
+      - name: Zip
+        shell: bash
+        run: zip -r -9 "lc0-${TAG}-windows-x64-cuda12.8.zip" "${ARTIFACT_NAME}"
+ 
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: lc0-*-windows-x64-cuda12.8.zip
+          generate_release_notes: true
+ 
