@@ -85,6 +85,26 @@ jobs:
           where.exe cl
           where.exe link
  
+      - name: Patch missing <chrono> include (src/utils/logging.h)
+        # logging.h uses std::chrono::system_clock without including <chrono>. Older MSVC STL
+        # headers pulled it in indirectly; the 14.44 toolset does not. This step is a no-op once
+        # the include is committed to the source, and can then be deleted.
+        run: |
+          $f = 'src/utils/logging.h'
+          $text = Get-Content -Raw -Path $f
+          if ($text -match '(?m)^\s*#\s*include\s*<chrono>') {
+            Write-Host "$f already includes <chrono>; nothing to patch."
+          } else {
+            if ($text -match '(?m)^#pragma once[^\r\n]*') {
+              $text = [regex]::new('(?m)^(#pragma once[^\r\n]*)').Replace($text, "`$1`n#include <chrono>", 1)
+            } else {
+              $text = "#include <chrono>`n" + $text
+            }
+            [System.IO.File]::WriteAllText((Resolve-Path $f), $text, [System.Text.UTF8Encoding]::new($false))
+            Write-Host "Patched $f:"
+            Select-String -Path $f -Pattern '#include <chrono>' -Context 1, 1
+          }
+ 
       - name: Configure (meson)
         run: |
           $cuda = $env:CUDA_PATH -replace '\\', '/'
