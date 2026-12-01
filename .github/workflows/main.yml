@@ -23,7 +23,7 @@ jobs:
         with:
           cuda: '12.8.0'
           sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "curand", "curand_dev", "nvrtc", "nvrtc_dev"]'
-          cache: false
+          use-github-cache: false
 
       - name: Setup MSVC Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
