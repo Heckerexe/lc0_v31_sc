@@ -15,28 +15,33 @@ jobs:
       - name: Setup Python and Meson
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       - run: pip install meson ninja
 
-      - name: Install CUDA 12.8
-        uses: Jimver/cuda-toolkit@v0.2.21
-        with:
-          cuda: '12.8.0'
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "curand", "curand_dev", "nvrtc", "nvrtc_dev"]'
+      - name: Install CUDA 12.8 directly from NVIDIA
+        shell: pwsh
+        run: |
+          curl.exe -s -L "https://nvidia.com" -o cuda_installer.exe
+          Start-Process -FilePath ".\cuda_installer.exe" -ArgumentList "-s nvcc_12.8 cudart_12.8 cublas_12.8 cublas_dev_12.8 curand_12.8 curand_dev_12.8 nvrtc_12.8 nvrtc_dev_12.8" -Wait
+          $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
+          echo "CUDA_PATH=$cudaPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "$cudaPath\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Setup MSVC Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Configure and Build with Meson
+        shell: cmd
         run: |
           meson setup build --buildtype=release -Dgtest=false -Dcuda=true -Dcudnn=false -Ddx=false -Dopencl=false -Donnx=false -Dblas=false
           ninja -C build lc0.exe
 
       - name: Copy CUDA DLLs to build folder
+        shell: pwsh
         run: |
-          copy "$env:CUDA_PATH\bin\cudart64_12.dll" build\
-          copy "$env:CUDA_PATH\bin\cublas64_12.dll" build\
-          copy "$env:CUDA_PATH\bin\cublasLt64_12.dll" build\
+          Copy-Item "$env:CUDA_PATH\bin\cudart64_12.dll" build\
+          Copy-Item "$env:CUDA_PATH\bin\cublas64_12.dll" build\
+          Copy-Item "$env:CUDA_PATH\bin\cublasLt64_12.dll" build\
 
       - name: Upload Windows CUDA 12.8 Build
         uses: actions/upload-artifact@v4
@@ -45,3 +50,4 @@ jobs:
           path: |
             build/lc0.exe
             build/*.dll
+
