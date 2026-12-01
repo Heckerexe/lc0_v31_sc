@@ -101,7 +101,7 @@ jobs:
               $text = "#include <chrono>`n" + $text
             }
             [System.IO.File]::WriteAllText((Resolve-Path $f), $text, [System.Text.UTF8Encoding]::new($false))
-            Write-Host "Patched $f:"
+            Write-Host "Patched ${f}:"
             Select-String -Path $f -Pattern '#include <chrono>' -Context 1, 1
           }
  
