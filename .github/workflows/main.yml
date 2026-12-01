@@ -18,14 +18,12 @@ jobs:
           python-version: '3.12'
       - run: pip install meson ninja
 
-      - name: Install CUDA 12.8 directly from NVIDIA
-        shell: pwsh
-        run: |
-          curl.exe -s -L "https://nvidia.com" -o cuda_installer.exe
-          Start-Process -FilePath ".\cuda_installer.exe" -ArgumentList "-s nvcc_12.8 cudart_12.8 cublas_12.8 cublas_dev_12.8 curand_12.8 curand_dev_12.8 nvrtc_12.8 nvrtc_dev_12.8" -Wait
-          $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
-          echo "CUDA_PATH=$cudaPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          echo "$cudaPath\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install CUDA 12.8
+        uses: Jimver/cuda-toolkit@v0.2.21
+        with:
+          cuda: '12.8.0'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "curand", "curand_dev", "nvrtc", "nvrtc_dev"]'
+          cache: false
 
       - name: Setup MSVC Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -50,4 +48,3 @@ jobs:
           path: |
             build/lc0.exe
             build/*.dll
-
